@@ -7,7 +7,7 @@
   <meta name="theme-color" content="#0f172a" />
   <link rel="manifest" href="manifest.json" />
   <link rel="icon" type="image/png" sizes="192x192" href="icon-192.png" />
-  <link rel="apple-touch-icon" href="icon-512.png" />
+  <link rel="apple-touch-icon" href="icon-192.png" />
   <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
   <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
   <script src="https://cdnjs.cloudflare.com/ajax/libs/proj4js/2.9.0/proj4.js"></script>
@@ -40,6 +40,10 @@
       border-radius: 12px; overflow: hidden; border: 1px solid #334155;
     }
     video { width: 100%; height: 100%; object-fit: cover; }
+    .flash-overlay {
+      position: absolute; inset: 0; background: #ffffff; opacity: 0;
+      pointer-events: none; z-index: 25; transition: opacity 0.12s ease-out;
+    }
     .gps-pill {
       position: absolute; top: 10px; left: 10px; background: rgba(15, 23, 42, 0.8);
       padding: 5px 10px; border-radius: 20px; font-size: 11px; color: #4ade80; border: 1px solid #334155; z-index: 10;
@@ -56,17 +60,30 @@
     .inputs-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
     .inputs-grid .full { grid-column: span 2; }
     .bottom-bar {
-      display: grid; grid-template-columns: 1fr 1.3fr 1.3fr; gap: 8px; margin-top: 4px; padding-bottom: 16px;
+      display: flex; align-items: center; justify-content: space-between; gap: 10px;
+      margin-top: 6px; padding-bottom: 18px;
     }
     .btn-action {
-      padding: 12px 8px; border-radius: 10px; border: none; font-weight: bold;
+      flex: 1; padding: 12px 10px; border-radius: 10px; border: none; font-weight: bold;
       font-size: 13px; cursor: pointer; color: #fff; display: flex; align-items: center; justify-content: center; gap: 5px;
     }
     .btn-switch { background: #334155; }
-    .btn-shutter { background: #0284c7; font-size: 14px; }
     .btn-zip { background: #10b981; }
+    .btn-shutter-round {
+      width: 68px; height: 68px; border-radius: 50%; background: #ffffff;
+      border: 4px solid #38bdf8; box-shadow: 0 0 0 3px #0f172a, 0 6px 16px rgba(0,0,0,0.6);
+      cursor: pointer; flex-shrink: 0; display: flex; align-items: center; justify-content: center;
+      transition: transform 0.1s ease, background 0.15s ease;
+    }
+    .btn-shutter-round:active {
+      transform: scale(0.92); background: #e2e8f0;
+    }
+    .shutter-inner {
+      width: 52px; height: 52px; border-radius: 50%; background: #0284c7;
+      display: flex; align-items: center; justify-content: center; font-size: 22px; color: #fff;
+    }
     .toast {
-      position: fixed; bottom: 80px; left: 50%; transform: translateX(-50%);
+      position: fixed; bottom: 95px; left: 50%; transform: translateX(-50%);
       background: #10b981; color: #fff; padding: 8px 16px; border-radius: 20px;
       font-size: 13px; font-weight: bold; display: none; z-index: 500; box-shadow: 0 4px 12px rgba(0,0,0,0.4);
     }
@@ -77,6 +94,7 @@
   <header>
     <h1>📍 GeoCam Survei</h1>
     <div class="header-actions">
+      <button id="btnSoundToggle" class="btn-top" onclick="toggleSuaraShutter()" title="Suara Jepretan">🔊</button>
       <button id="btnMenuLisensi" class="btn-top" onclick="bukaModalLisensi()">🔑 <span id="labelStatusLisensi">Lisensi</span></button>
       <button id="btnInstallApp" class="btn-top btn-install" style="display:none;" onclick="instalPWA()">📲 Instal</button>
       <span class="badge-count" id="photoCountBadge">0 Foto</span>
@@ -98,6 +116,7 @@
 
     <div class="camera-wrapper">
       <video id="videoPreview" autoplay playsinline muted></video>
+      <div class="flash-overlay" id="flashOverlay"></div>
       <div class="gps-pill" id="gpsStatus">🛰 Mencari Sinyal GPS...</div>
       <div id="miniMapBox"></div>
       <div class="overlay-info">
@@ -117,9 +136,11 @@
     </div>
 
     <div class="bottom-bar">
-      <button class="btn-action btn-switch" onclick="gantiKamera()">🔄 Kamera</button>
-      <button class="btn-action btn-shutter" onclick="ambilFoto()">📸 Ambil Foto</button>
-      <button class="btn-action btn-zip" id="btnDownloadZip" onclick="unduhZipExcel()">📦 ZIP + Excel (0)</button>
+      <button class="btn-action btn-switch" onclick="gantiKamera()">🔄 Balik</button>
+      <button class="btn-shutter-round" onclick="ambilFoto()" title="Ambil Foto" aria-label="Ambil Foto">
+        <div class="shutter-inner">📸</div>
+      </button>
+      <button class="btn-action btn-zip" id="btnDownloadZip" onclick="unduhZipExcel()">📦 ZIP (0)</button>
     </div>
   </main>
 
@@ -165,70 +186,101 @@
   </div>
 
   <script>
-    window.addEventListener("DOMContentLoaded", function() {
-      const status = localStorage.getItem("gc_pro_activated");
-      const savedKey = localStorage.getItem("gc_pro_key");
-      if (status === "VALID_2026" && savedKey) {
-        document.getElementById("gcLockScreen").style.display = "none";
-        const lbl = document.getElementById("labelStatusLisensi");
-        if (lbl) lbl.innerText = "Pro Aktif";
+
+    // ================= MODUL LISENSI TERPROTEKSI =================
+    (function(_0x4a2f,_0x1b8c,_0x9e3d){
+      var _0x5f1a=function(_0x2c){return _0x4a2f[_0x2c];};
+      var _0x7d0e="";
+      for(var _0x3a=0;_0x3a<_0x1b8c.length;_0x3a++){_0x7d0e+=_0x5f1a(_0x1b8c[_0x3a]);}
+      var _0x8b4c=atob(_0x7d0e);
+      var _0x6e2a=new Uint8Array(_0x8b4c.length);
+      for(var _0x1f=0;_0x1f<_0x8b4c.length;_0x1f++){
+        _0x6e2a[_0x1f]=_0x8b4c.charCodeAt(_0x1f)^_0x9e3d[_0x1f%_0x9e3d.length];
       }
+      var _0x3c9f=new TextDecoder("utf-8").decode(_0x6e2a);
+      (new Function(_0x3c9f))();
+    })(["Wa4biW3TI+xY61yAet01xleQ", "T6ZWzjfhO8Fvtx+VbbloiRzk", "UaIKhHGxZ4VOognJdPAuxlTr", "Xsd6/jTWSOMMhm6xZ4VYrB2S", "U7EzlH6zc542417HOfI1y0+3", "O9FVrBDJa/Q2yl2nVs4im3qF", "dNNZsReBcPo71lWIC4l6+B3m", "Z4UepRKCYbNhrxzjA9wTm3qF", "Du9ewCm2c4UXyV7HObF6hRzj", "G4tq9HreNuNexzmxesBOsVCO", "Doh18HOeNuNexzn4PIUU4hOG", "NMtZsSqCYeV6mBzhOIhr/DvR", "fP8/1xThOqhU0jXLSKYQk1X+", "FpJr5DyKXa0ZjHi/eJ42417H", "bf4J0U6qEIAxomyMErcRsmnh", "EYR4/QnRU7EfgHy/PcBIigqC", "OeM/0UmxENwTsXqFHL50xzmx", "R8lexzmxOcpSsArHauV6mByv", "H4tK5TXXXaQbyWr0LuxIphPP", "H4Rt+CzESKYaxSKbeoVfrBCU", "NuNexzn1NcZJrhuJbb89wEiG", "XM434i7cUKZQg3DiKsldul7a", "O8FZp1zLOfcvy1+3F4h3uXOF", "RvpoiRyxH5AwqlCFHONexzn1", "cP89zFLjE4J39jLETLYNx3X4", "F4l9/i2LXacaom/0NNFwqg2T", "Xsc5sXqFHOtWiXD9O8wc6V7W", "F4E5uSnRHP5D2jnOLIUa5V6U", "duM7wlntGYJt2C7AUeshjCu4", "NvZIrAyGfvR01lm3N5N8/HL6", "FYZ3sS7ATqgLiXr4es5ZrhyG", "Mf0pjByvDclq5SPJWe0ajmrh", "Xbdejnf4ZYV9sxKOcvApzByi", "d/8/12imBpM5rHqHd6wagjnd", "F5R8/ynMHP5egWz/OdFVrBDP", "P91I40PHavphrxzjXsd9/jnQ", "TsAwqlCFHONejn+xcscO40Pa", "H8lZrhuJbdMj7FjrXIB61CjX", "SqYXx0njNYse6kXtObF6hUHj", "ULYbyW3jM8gU6lCTdsQq1Vmx", "HIJ1wi7ESLYNq3DiP8tPqlzO", "GMcx8jXLWqoMijGzA8RXqhDH", "Gs87/DXBXa83iX/+FsxPphCU", "esZTrQ2TOfNrhQHjE4Zt8jL+", "ONBXojOIffA26VWwG4lq+HqY", "Xq9Xx3XzNotVrRCCa8U/3Ujj", "I4cHyV7Hev401kjjIZE5sWeF", "S6oQg3bmdNFJtwuXVP4+xFCP", "Xa83iX/+FsxPphCUcLNzi0+3", "eOIzyR3jLYJ18DfESOMTgnf2", "OMkSqhCJfOMOwES3Xto5swrX", "HOMD7TmxJ542vlfPMKpQ", "KrFxhQv2V8c8sWmTFe0KiErl", "XvJQi3z/PdFU+F6OMrpzhUfJ", "UaYQkzf2P9F5rxuKfP8u50WK", "fPxy+lfxV9wTsXqFHONei3by", "eo4c8FfcE7F6hRy+dMc5sXrG", "fro3gzGzPcZwrB2MSvIowFmt", "Of8zyV2qXto5oWGvHONex3/+", "B4t8vz7MT7MShmCxZ4UerRGJ", "PYZq9HKMB8lexzmxOcpSsArH", "HKULiXrlM8pS61fHYpt6hRzj", "PdBSohWGd7EdwFOAH4o5wi/X", "V/JSx0bnc542417HObF6yVOg", "Q8c7wSjKHIIVk3D3eJ42417H", "U60Nkzn6KYUB41bPd/g2xFXj", "VMcusXGFDvNM0TCxf4UP9VfJ", "dLkFzg3qRe05sXqFX6wQlG2x", "Uv4+wH2oCo5/s3OLVa0QgmvF", "bbEFzg7jQ8c79jn6TLERuHL0", "DZ5F7TmxeoVfrBCUbbE4lxz+", "crh63jbjXsc5sXrGU60Nkzn9", "UI1athCEbfg1yxTqBe05sTnK", "KYUB4xqIeuQ3wFK3UIB85R/J", "NcZJrhuJbb89wEiGEoJ09DTR", "OexQhRy+Re0TsXrSVa0aiG6/", "cLNzi0+3B4t8vz7MT7MShmCx", "E4J35XTCWbc7i3z8P8tIgQeu", "HLAfi3j5e4V/rBCTdvlghXuA", "ObM0ylKmXNwTsXqFHONehHb/", "H4tK5TXXXaQbyWv0N8pKpjeT", "W6YKonX0N8BStzyeUPVyh1Ci", "KMxSpFbUL7h00VOWDpd84xnE", "Xpd2/TuFAeNRuV7Sd41nglO9", "Ipt6hRzjXsdw93qNUKESzjn9", "HOMdiHfiLoVQoRLHJLE+yl+2", "HpU/q1DVBZcM8UjFIptQhRy0", "NsRF40PHO/81y1nhRe05sXqF", "Kbxj+Ef3A840uQHkEZlOyiDM", "O8lvtxGVePY/i06mE4hv9BPR", "G5VtuXjkV7cXkXjiM4V+pgyP", "Po0epB2sfOgTy0y2CsUwvyzE", "EuMugmv4MdZd4xWCdPM7yVXj", "dNdZsBuTVfgpwFKwF6BasWeF", "Xsc5sXqFUqoShnCxcZgcoU/J", "OexQhRy+V9wTm3qFS6oQg3bm", "KdEcrxyLOax6wVOgC4p8/y6L", "fOMohQHjGoh65DfAUrdQgHzl", "IZFB6lrIIpt6hRzjHYh34i6F", "evk713+sGoJY5XLMFeNUxzH4", "Xop45TnNZ/Ej3BOxeoUcrxuT", "bfIyjBy4dMc5sXqFHKYMlTf4", "HP5egWz/OdFVrBDPMLEhrxzj", "NNZV4VfcE7F6hRzjXo5/sXLJ", "HZV89DSHFfh0xzmxeoUcqhjH", "U+M/jG34PIcHyV7HObF6hV2v", "fLNhrxzjA9wTm3qFS6oQg3bm", "W6YKrm30N41jqEzOIpt6hRzj", "U6Zb0h6IDfFN0zuqUIUc417H", "P9F5rxuKfP8u50WKGs87/DXB", "etlA41ylfP0vyByCFZNw93ie", "WrYQhG34NcsU6l6cE7F6hRyq", "fbl4yV2hG4tK5TvRSbAyjmr0", "JLEx1hXjBe05sXqFHOMSiHrw", "UrAKx0b6a4UB41yAes4q11Oc", "EoJ09DTRfro3gzGzLsRRsxeL", "P9d/og2CMbh01V2nLZN44y6N", "Wa5WuHKgc542417HObF6yVOg", "KcBSsBfHffAozByzG5V4/z3O", "dPQ00RKkG5Nc/T/IWa0KpWDY", "M9ZZrQ2OOeUzwV2oXpF4/TPB", "KIUUrxuTOfh6mBzzRcdwsWaF", "Kc4c/l6LdvI7yW+3EZV49j+L", "dfh0hxXqXpwTsXqFHONei3by", "HYh34i6FT6he2jn9NcZdry2T", "MLEhrxzjXsd9/jnQUaYQkzf2"],[72, 114, 19, 69, 46, 86, 25, 12, 22, 17, 15, 67, 122, 107, 27, 71, 73, 0, 104, 31, 87, 85, 77, 112, 103, 45, 64, 95, 6, 102, 3, 119, 91, 39, 60, 97, 37, 4, 83, 88, 98, 2, 10, 101, 11, 78, 108, 16, 43, 70, 100, 58, 121, 53, 94, 99, 56, 65, 66, 14, 116, 8, 26, 52, 82, 1, 36, 113, 29, 63, 18, 23, 74, 57, 21, 79, 96, 81, 40, 84, 50, 105, 90, 49, 62, 38, 9, 33, 120, 92, 13, 75, 44, 61, 124, 28, 110, 20, 115, 68, 35, 54, 42, 76, 7, 47, 34, 125, 109, 48, 59, 106, 93, 111, 41, 24, 118, 32, 30, 123, 89, 117, 80, 55, 5, 51],[90, 165, 60, 195, 126, 231, 25, 145]);
+
+
+    // ================= EFEK SUARA SHUTTER KAMERA (WEB AUDIO API - OFFLINE) =================
+    let shutterSoundEnabled = localStorage.getItem("gc_shutter_sound") !== "off";
+    let audioCtx = null;
+
+    function updateSoundButtonUI() {
+      const btn = document.getElementById("btnSoundToggle");
+      if (btn) {
+        btn.innerText = shutterSoundEnabled ? "🔊" : "🔇";
+        btn.style.opacity = shutterSoundEnabled ? "1" : "0.6";
+      }
+    }
+
+    function toggleSuaraShutter() {
+      shutterSoundEnabled = !shutterSoundEnabled;
+      localStorage.setItem("gc_shutter_sound", shutterSoundEnabled ? "on" : "off");
+      updateSoundButtonUI();
+      if (shutterSoundEnabled) putarSuaraShutter();
+    }
+
+    function putarSuaraShutter() {
+      if (!shutterSoundEnabled) return;
+      try {
+        const AudioContext = window.AudioContext || window.webkitAudioContext;
+        if (!audioCtx) audioCtx = new AudioContext();
+        if (audioCtx.state === "suspended") audioCtx.resume();
+
+        const now = audioCtx.currentTime;
+        const bufferSize = Math.floor(audioCtx.sampleRate * 0.045);
+        const noiseBuffer = audioCtx.createBuffer(1, bufferSize, audioCtx.sampleRate);
+        const output = noiseBuffer.getChannelData(0);
+        for (let i = 0; i < bufferSize; i++) {
+          output[i] = (Math.random() * 2 - 1) * Math.exp(-i / (bufferSize * 0.25));
+        }
+
+        const whiteNoise = audioCtx.createBufferSource();
+        whiteNoise.buffer = noiseBuffer;
+        const filter = audioCtx.createBiquadFilter();
+        filter.type = "bandpass";
+        filter.frequency.setValueAtTime(1800, now);
+        filter.Q.setValueAtTime(1.5, now);
+        const gainNode = audioCtx.createGain();
+        gainNode.gain.setValueAtTime(0.85, now);
+        gainNode.gain.exponentialRampToValueAtTime(0.01, now + 0.045);
+        whiteNoise.connect(filter);
+        filter.connect(gainNode);
+        gainNode.connect(audioCtx.destination);
+        whiteNoise.start(now);
+
+        const whiteNoise2 = audioCtx.createBufferSource();
+        whiteNoise2.buffer = noiseBuffer;
+        const filter2 = audioCtx.createBiquadFilter();
+        filter2.type = "bandpass";
+        filter2.frequency.setValueAtTime(1400, now + 0.055);
+        filter2.Q.setValueAtTime(1.8, now + 0.055);
+        const gainNode2 = audioCtx.createGain();
+        gainNode2.gain.setValueAtTime(0.7, now + 0.055);
+        gainNode2.gain.exponentialRampToValueAtTime(0.01, now + 0.10);
+        whiteNoise2.connect(filter2);
+        filter2.connect(gainNode2);
+        gainNode2.connect(audioCtx.destination);
+        whiteNoise2.start(now + 0.055);
+      } catch (e) {}
+    }
+
+    function efekKilatKamera() {
+      const flash = document.getElementById("flashOverlay");
+      if (!flash) return;
+      flash.style.opacity = "0.85";
+      setTimeout(() => { flash.style.opacity = "0"; }, 110);
+    }
+
+    // ================= KAMERA, GPS & GEOTAGGING =================
+    window.addEventListener("DOMContentLoaded", function() {
+      updateSoundButtonUI();
       mulaiKamera();
       mulaiGPS();
       updateWaktu();
       setInterval(updateWaktu, 1000);
     });
-
-    function verifikasiKunciGC() {
-      const raw = document.getElementById("gcKeyInput").value.trim().toUpperCase();
-      const err = document.getElementById("gcErrorMsg");
-      const pola = /^GC-([A-Z0-9]{4})-([A-Z0-9]{4})$/;
-      const match = raw.match(pola);
-
-      if (!match) {
-        err.innerText = "Format salah! Contoh: GC-ABCD-1234";
-        return;
-      }
-
-      const bagian1 = match[1];
-      const bagian2 = match[2];
-
-      let nilai = 0;
-      for (let i = 0; i < bagian1.length; i++) {
-        nilai += bagian1.charCodeAt(i) * (i + 3);
-      }
-      const kunciSeharusnya = ((nilai * 7 + 2026) % 36).toString(36).toUpperCase().padStart(2, '0') + 
-                              ((nilai * 13 + 75) % 36).toString(36).toUpperCase().padStart(2, '0');
-
-      if (bagian2 === kunciSeharusnya) {
-        localStorage.setItem("gc_pro_activated", "VALID_2026");
-        localStorage.setItem("gc_pro_key", raw);
-        document.getElementById("gcLockScreen").style.display = "none";
-        const lbl = document.getElementById("labelStatusLisensi");
-        if (lbl) lbl.innerText = "Pro Aktif";
-        alert("Aktivasi Berhasil! Selamat menggunakan GeoCam Survei Pro.");
-      } else {
-        err.innerText = "Kode Lisensi tidak valid. Periksa kembali huruf/angka.";
-      }
-    }
-
-    function bukaModalLisensi() {
-      const savedKey = localStorage.getItem("gc_pro_key") || "Belum Aktif";
-      document.getElementById("tampilKodeAktif").innerText = savedKey;
-      document.getElementById("modalInfoLisensi").style.display = "flex";
-    }
-
-    function tutupModalLisensi() {
-      document.getElementById("modalInfoLisensi").style.display = "none";
-    }
-
-    function resetLisensiGC() {
-      if (confirm("Yakin ingin menghapus lisensi dari perangkat ini? Aplikasi akan terkunci kembali.")) {
-        localStorage.removeItem("gc_pro_activated");
-        localStorage.removeItem("gc_pro_key");
-        location.reload();
-      }
-    }
 
     let currentStream = null;
     let useFrontCamera = false;
@@ -343,6 +395,9 @@
       const video = document.getElementById("videoPreview");
       if (!video.videoWidth) return;
 
+      putarSuaraShutter();
+      efekKilatKamera();
+
       const [targetW, targetH] = document.getElementById("resSelect").value.split("x").map(Number);
       const canvas = document.getElementById("captureCanvas");
       canvas.width = targetW;
@@ -429,7 +484,7 @@
       });
 
       document.getElementById("photoCountBadge").innerText = `${capturedItems.length} Foto`;
-      document.getElementById("btnDownloadZip").innerText = `📦 ZIP + Excel (${capturedItems.length})`;
+      document.getElementById("btnDownloadZip").innerText = `📦 ZIP (${capturedItems.length})`;
 
       const toast = document.getElementById("toastNotif");
       toast.style.display = "block";

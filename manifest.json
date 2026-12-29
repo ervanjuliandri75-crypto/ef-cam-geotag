@@ -1,12 +1,12 @@
 {
   "name": "GeoCam Survei Pro",
   "short_name": "GeoCam Survei",
-  "description": "Kamera Geotagging Lapangan dengan GPS EXIF, UTM, Peta Mini, dan Ekspor Excel.",
+  "description": "Aplikasi Kamera Geotagging Lapangan dengan Koordinat UTM, Geografis, EXIF GPS, dan Ekspor ZIP + Excel",
   "start_url": "./index.html",
   "display": "standalone",
-  "orientation": "portrait",
   "background_color": "#0f172a",
   "theme_color": "#0f172a",
+  "orientation": "portrait",
   "icons": [
     {
       "src": "icon-192.png",
