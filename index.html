@@ -1,0 +1,484 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>GeoCam Survei - Kamera Geotagging</title>
+  <meta name="theme-color" content="#0f172a" />
+  <link rel="manifest" href="manifest.json" />
+  <link rel="icon" type="image/png" sizes="192x192" href="icon-192.png" />
+  <link rel="apple-touch-icon" href="icon-512.png" />
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/proj4js/2.9.0/proj4.js"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/piexifjs/1.0.6/piexif.min.js"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; font-family: system-ui, -apple-system, sans-serif; }
+    body { background: #0f172a; color: #f8fafc; min-height: 100vh; display: flex; flex-direction: column; }
+    header {
+      background: #1e293b; padding: 10px 14px; display: flex; justify-content: space-between;
+      align-items: center; border-bottom: 1px solid #334155; position: sticky; top: 0; z-index: 100;
+    }
+    header h1 { font-size: 16px; color: #38bdf8; display: flex; align-items: center; gap: 6px; }
+    .header-actions { display: flex; align-items: center; gap: 6px; }
+    .badge-count { background: #0284c7; color: #fff; padding: 4px 8px; border-radius: 6px; font-size: 12px; font-weight: bold; }
+    .btn-top {
+      background: #1e293b; color: #38bdf8; border: 1px solid #38bdf8; padding: 5px 9px;
+      border-radius: 6px; font-size: 12px; font-weight: 600; cursor: pointer;
+    }
+    .btn-install { background: #10b981; color: #fff; border: none; }
+    main { flex: 1; padding: 12px; max-width: 600px; width: 100%; margin: 0 auto; display: flex; flex-direction: column; gap: 10px; }
+    .controls-row { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+    select, input[type="text"] {
+      width: 100%; padding: 9px 10px; border-radius: 8px; border: 1px solid #334155;
+      background: #1e293b; color: #f8fafc; font-size: 13px;
+    }
+    .camera-wrapper {
+      position: relative; width: 100%; aspect-ratio: 3/4; background: #000;
+      border-radius: 12px; overflow: hidden; border: 1px solid #334155;
+    }
+    video { width: 100%; height: 100%; object-fit: cover; }
+    .gps-pill {
+      position: absolute; top: 10px; left: 10px; background: rgba(15, 23, 42, 0.8);
+      padding: 5px 10px; border-radius: 20px; font-size: 11px; color: #4ade80; border: 1px solid #334155; z-index: 10;
+    }
+    #miniMapBox {
+      position: absolute; top: 10px; right: 10px; width: 105px; height: 105px;
+      border-radius: 8px; overflow: hidden; border: 2px solid #fff; z-index: 10; background: #1e293b;
+    }
+    .overlay-info {
+      position: absolute; bottom: 0; left: 0; right: 0;
+      background: linear-gradient(transparent, rgba(0,0,0,0.88) 25%);
+      padding: 20px 10px 10px; font-size: 11px; line-height: 1.4; color: #f1f5f9; z-index: 10;
+    }
+    .inputs-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+    .inputs-grid .full { grid-column: span 2; }
+    .bottom-bar {
+      display: grid; grid-template-columns: 1fr 1.3fr 1.3fr; gap: 8px; margin-top: 4px; padding-bottom: 16px;
+    }
+    .btn-action {
+      padding: 12px 8px; border-radius: 10px; border: none; font-weight: bold;
+      font-size: 13px; cursor: pointer; color: #fff; display: flex; align-items: center; justify-content: center; gap: 5px;
+    }
+    .btn-switch { background: #334155; }
+    .btn-shutter { background: #0284c7; font-size: 14px; }
+    .btn-zip { background: #10b981; }
+    .toast {
+      position: fixed; bottom: 80px; left: 50%; transform: translateX(-50%);
+      background: #10b981; color: #fff; padding: 8px 16px; border-radius: 20px;
+      font-size: 13px; font-weight: bold; display: none; z-index: 500; box-shadow: 0 4px 12px rgba(0,0,0,0.4);
+    }
+  </style>
+</head>
+<body>
+
+  <header>
+    <h1>📍 GeoCam Survei</h1>
+    <div class="header-actions">
+      <button id="btnMenuLisensi" class="btn-top" onclick="bukaModalLisensi()">🔑 <span id="labelStatusLisensi">Lisensi</span></button>
+      <button id="btnInstallApp" class="btn-top btn-install" style="display:none;" onclick="instalPWA()">📲 Instal</button>
+      <span class="badge-count" id="photoCountBadge">0 Foto</span>
+    </div>
+  </header>
+
+  <main>
+    <div class="controls-row">
+      <select id="resSelect">
+        <option value="640x840">Resolusi: 640 × 840 px</option>
+        <option value="720x1280">Resolusi: 720 × 1280 px</option>
+        <option value="1080x1440">Resolusi: 1080 × 1440 px</option>
+      </select>
+      <select id="mapTypeSelect" onchange="gantiTipePeta()">
+        <option value="road">Peta Mini: Peta Jalan</option>
+        <option value="sat">Peta Mini: Citra Satelit</option>
+      </select>
+    </div>
+
+    <div class="camera-wrapper">
+      <video id="videoPreview" autoplay playsinline muted></video>
+      <div class="gps-pill" id="gpsStatus">🛰 Mencari Sinyal GPS...</div>
+      <div id="miniMapBox"></div>
+      <div class="overlay-info">
+        <div><strong>Surveyor:</strong> <span id="ovSurveyor">-</span> | <strong>Titik/Patok:</strong> <span id="ovPatok">-</span></div>
+        <div><strong>Objek/Tutupan Lahan:</strong> <span id="ovObjek">-</span></div>
+        <div><strong>Tanggal:</strong> <span id="ovTanggal">-</span></div>
+        <div><strong>Geografis:</strong> <span id="ovGeo">Menunggu GPS...</span></div>
+        <div><strong>UTM:</strong> <span id="ovUtm">-</span></div>
+        <div><strong>Lokasi:</strong> <span id="ovAlamat">Mendeteksi alamat...</span></div>
+      </div>
+    </div>
+
+    <div class="inputs-grid">
+      <input type="text" id="inSurveyor" placeholder="Nama Surveyor" oninput="updateOverlayText()" />
+      <input type="text" id="inPatok" placeholder="Nomor Titik / Patok" oninput="updateOverlayText()" />
+      <input type="text" id="inObjek" class="full" placeholder="Objek / Tutupan Lahan (misal: Hutan, Kebun)" oninput="updateOverlayText()" />
+    </div>
+
+    <div class="bottom-bar">
+      <button class="btn-action btn-switch" onclick="gantiKamera()">🔄 Kamera</button>
+      <button class="btn-action btn-shutter" onclick="ambilFoto()">📸 Ambil Foto</button>
+      <button class="btn-action btn-zip" id="btnDownloadZip" onclick="unduhZipExcel()">📦 ZIP + Excel (0)</button>
+    </div>
+  </main>
+
+  <div class="toast" id="toastNotif">Foto otomatis tersimpan (.JPG)!</div>
+  <canvas id="captureCanvas" style="display:none;"></canvas>
+
+  <!-- MODAL / POP-UP MENU INFO LISENSI -->
+  <div id="modalInfoLisensi" style="display:none; position:fixed; inset:0; background:rgba(0,0,0,0.85); z-index:999998; align-items:center; justify-content:center; padding:20px;">
+    <div style="background:#1e293b; color:#f8fafc; padding:24px; border-radius:16px; max-width:360px; width:100%; border:1px solid #334155; text-align:center;">
+      <h3 style="margin:0 0 12px 0; color:#38bdf8;">🔑 Status Lisensi Aplikasi</h3>
+      <div style="background:#0f172a; padding:12px; border-radius:8px; border:1px solid #334155; margin-bottom:16px;">
+        <p style="margin:0 0 4px 0; font-size:12px; color:#94a3b8;">Status Perangkat:</p>
+        <p style="margin:0 0 10px 0; font-size:15px; font-weight:bold; color:#4ade80;">✅ AKTIF (VERSI PRO)</p>
+        <p style="margin:0 0 4px 0; font-size:12px; color:#94a3b8;">Kode Lisensi Terdaftar:</p>
+        <p id="tampilKodeAktif" style="margin:0; font-family:monospace; font-size:16px; letter-spacing:1px; color:#fff;">-</p>
+      </div>
+      <p style="font-size:12px; color:#94a3b8; margin-bottom:16px;">Simpan kode lisensi Anda di tempat aman jika sewaktu-waktu membersihkan data browser.</p>
+      <div style="display:flex; gap:10px;">
+        <button onclick="tutupModalLisensi()" style="flex:1; padding:10px; background:#0284c7; color:#fff; border:none; border-radius:8px; font-weight:bold; cursor:pointer;">Tutup</button>
+        <button onclick="resetLisensiGC()" style="padding:10px 14px; background:#ef4444; color:#fff; border:none; border-radius:8px; font-size:12px; cursor:pointer;">Hapus Kunci</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- LAYAR KUNCI AKTIVASI AWAL -->
+  <div id="gcLockScreen" style="position:fixed; inset:0; background:#0f172a; color:#f8fafc; z-index:999999; display:flex; flex-direction:column; align-items:center; justify-content:center; padding:24px; text-align:center;">
+    <div style="background:#1e293b; padding:28px; border-radius:16px; max-width:380px; width:100%; box-shadow:0 10px 25px rgba(0,0,0,0.6); border:1px solid #334155;">
+      <div style="font-size:36px; margin-bottom:8px;">📍🔒</div>
+      <h2 style="margin:0 0 6px 0; color:#38bdf8;">GeoCam Survei Pro</h2>
+      <p style="font-size:13px; color:#94a3b8; margin-bottom:20px;">Aplikasi terkunci. Masukkan Kode Lisensi resmi untuk membuka akses kamera & ekspor data.</p>
+      <input type="text" id="gcKeyInput" placeholder="GC-XXXX-XXXX" maxlength="12"
+             style="width:100%; padding:12px; font-size:18px; text-align:center; letter-spacing:2px; text-transform:uppercase; border-radius:8px; border:1px solid #475569; background:#0f172a; color:#fff; margin-bottom:14px;">
+      <button onclick="verifikasiKunciGC()" 
+              style="width:100%; padding:12px; font-size:15px; font-weight:bold; background:#0284c7; color:#fff; border:none; border-radius:8px; cursor:pointer;">
+        AKTIFKAN SEKARANG
+      </button>
+      <p id="gcErrorMsg" style="color:#f87171; font-size:13px; margin-top:12px; min-height:18px;"></p>
+      <div style="border-top:1px solid #334155; margin-top:14px; padding-top:12px;">
+        <p style="font-size:12px; color:#94a3b8; margin:0;">Belum memiliki kode lisensi?</p>
+        <a href="https://lynk.id/katalogervan" target="_blank" style="font-size:13px; color:#38bdf8; font-weight:bold; text-decoration:none;">Dapatkan di lynk.id/katalogervan →</a>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    window.addEventListener("DOMContentLoaded", function() {
+      const status = localStorage.getItem("gc_pro_activated");
+      const savedKey = localStorage.getItem("gc_pro_key");
+      if (status === "VALID_2026" && savedKey) {
+        document.getElementById("gcLockScreen").style.display = "none";
+        const lbl = document.getElementById("labelStatusLisensi");
+        if (lbl) lbl.innerText = "Pro Aktif";
+      }
+      mulaiKamera();
+      mulaiGPS();
+      updateWaktu();
+      setInterval(updateWaktu, 1000);
+    });
+
+    function verifikasiKunciGC() {
+      const raw = document.getElementById("gcKeyInput").value.trim().toUpperCase();
+      const err = document.getElementById("gcErrorMsg");
+      const pola = /^GC-([A-Z0-9]{4})-([A-Z0-9]{4})$/;
+      const match = raw.match(pola);
+
+      if (!match) {
+        err.innerText = "Format salah! Contoh: GC-ABCD-1234";
+        return;
+      }
+
+      const bagian1 = match[1];
+      const bagian2 = match[2];
+
+      let nilai = 0;
+      for (let i = 0; i < bagian1.length; i++) {
+        nilai += bagian1.charCodeAt(i) * (i + 3);
+      }
+      const kunciSeharusnya = ((nilai * 7 + 2026) % 36).toString(36).toUpperCase().padStart(2, '0') + 
+                              ((nilai * 13 + 75) % 36).toString(36).toUpperCase().padStart(2, '0');
+
+      if (bagian2 === kunciSeharusnya) {
+        localStorage.setItem("gc_pro_activated", "VALID_2026");
+        localStorage.setItem("gc_pro_key", raw);
+        document.getElementById("gcLockScreen").style.display = "none";
+        const lbl = document.getElementById("labelStatusLisensi");
+        if (lbl) lbl.innerText = "Pro Aktif";
+        alert("Aktivasi Berhasil! Selamat menggunakan GeoCam Survei Pro.");
+      } else {
+        err.innerText = "Kode Lisensi tidak valid. Periksa kembali huruf/angka.";
+      }
+    }
+
+    function bukaModalLisensi() {
+      const savedKey = localStorage.getItem("gc_pro_key") || "Belum Aktif";
+      document.getElementById("tampilKodeAktif").innerText = savedKey;
+      document.getElementById("modalInfoLisensi").style.display = "flex";
+    }
+
+    function tutupModalLisensi() {
+      document.getElementById("modalInfoLisensi").style.display = "none";
+    }
+
+    function resetLisensiGC() {
+      if (confirm("Yakin ingin menghapus lisensi dari perangkat ini? Aplikasi akan terkunci kembali.")) {
+        localStorage.removeItem("gc_pro_activated");
+        localStorage.removeItem("gc_pro_key");
+        location.reload();
+      }
+    }
+
+    let currentStream = null;
+    let useFrontCamera = false;
+    let currentLat = null, currentLon = null, currentAcc = null;
+    let currentUtmStr = "-", currentAlamatStr = "Mendeteksi alamat...";
+    let capturedItems = [];
+    let miniMap = null, mapMarker = null, roadLayer = null, satLayer = null;
+
+    function initMiniMap(lat, lon) {
+      if (!miniMap) {
+        miniMap = L.map("miniMapBox", { zoomControl: false, attributionControl: false }).setView([lat, lon], 16);
+        roadLayer = L.tileLayer("https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png").addTo(miniMap);
+        satLayer = L.tileLayer("https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}");
+        mapMarker = L.circleMarker([lat, lon], { radius: 6, color: "#fff", fillColor: "#0284c7", fillOpacity: 1 }).addTo(miniMap);
+      } else {
+        miniMap.setView([lat, lon], 16);
+        mapMarker.setLatLng([lat, lon]);
+      }
+    }
+
+    function gantiTipePeta() {
+      if (!miniMap) return;
+      const tipe = document.getElementById("mapTypeSelect").value;
+      if (tipe === "sat") {
+        miniMap.removeLayer(roadLayer);
+        satLayer.addTo(miniMap);
+      } else {
+        miniMap.removeLayer(satLayer);
+        roadLayer.addTo(miniMap);
+      }
+    }
+
+    async function mulaiKamera() {
+      if (currentStream) {
+        currentStream.getTracks().forEach(t => t.stop());
+      }
+      try {
+        currentStream = await navigator.mediaDevices.getUserMedia({
+          video: { facingMode: useFrontCamera ? "user" : "environment", width: { ideal: 1280 }, height: { ideal: 1440 } },
+          audio: false
+        });
+        document.getElementById("videoPreview").srcObject = currentStream;
+      } catch (err) {
+        alert("Gagal mengakses kamera. Pastikan izin kamera diaktifkan.");
+      }
+    }
+
+    function gantiKamera() {
+      useFrontCamera = !useFrontCamera;
+      mulaiKamera();
+    }
+
+    function updateWaktu() {
+      const now = new Date();
+      document.getElementById("ovTanggal").innerText = now.toLocaleString("id-ID");
+    }
+
+    function updateOverlayText() {
+      document.getElementById("ovSurveyor").innerText = document.getElementById("inSurveyor").value || "-";
+      document.getElementById("ovPatok").innerText = document.getElementById("inPatok").value || "-";
+      document.getElementById("ovObjek").innerText = document.getElementById("inObjek").value || "-";
+    }
+
+    function latLonToUTM(lat, lon) {
+      const zone = Math.floor((lon + 180) / 6) + 1;
+      const hemi = lat >= 0 ? "N" : "S";
+      const utmProj = `+proj=utm +zone=${zone} ${lat < 0 ? "+south" : ""} +datum=WGS84 +units=m +no_defs`;
+      const [easting, northing] = proj4("EPSG:4326", utmProj, [lon, lat]);
+      return `${zone}${hemi} ${easting.toFixed(2)}m E, ${northing.toFixed(2)}m N`;
+    }
+
+    let lastGeocodeTime = 0;
+    function mulaiGPS() {
+      if (!("geolocation" in navigator)) return;
+      navigator.geolocation.watchPosition(async (pos) => {
+        currentLat = pos.coords.latitude;
+        currentLon = pos.coords.longitude;
+        currentAcc = pos.coords.accuracy;
+        document.getElementById("gpsStatus").innerText = `🛰 Akurasi GPS: ±${currentAcc.toFixed(1)} m`;
+        document.getElementById("ovGeo").innerText = `${currentLat.toFixed(6)}, ${currentLon.toFixed(6)}`;
+        currentUtmStr = latLonToUTM(currentLat, currentLon);
+        document.getElementById("ovUtm").innerText = currentUtmStr;
+        initMiniMap(currentLat, currentLon);
+
+        const now = Date.now();
+        if (now - lastGeocodeTime > 12000) {
+          lastGeocodeTime = now;
+          try {
+            const res = await fetch(`https://nominatim.openstreetmap.org/reverse?format=json&lat=${currentLat}&lon=${currentLon}`);
+            const data = await res.json();
+            if (data && data.display_name) {
+              currentAlamatStr = data.display_name;
+              document.getElementById("ovAlamat").innerText = currentAlamatStr;
+            }
+          } catch (e) {}
+        }
+      }, () => {
+        document.getElementById("gpsStatus").innerText = "⚠️ GPS Tidak Aktif";
+      }, { enableHighAccuracy: true, maximumAge: 2000, timeout: 10000 });
+    }
+
+    function degToDmsRational(deg) {
+      const abs = Math.abs(deg);
+      const d = Math.floor(abs);
+      const minFloat = (abs - d) * 60;
+      const m = Math.floor(minFloat);
+      const s = Math.round((minFloat - m) * 60 * 100);
+      return [[d, 1], [m, 1], [s, 100]];
+    }
+
+    function ambilFoto() {
+      const video = document.getElementById("videoPreview");
+      if (!video.videoWidth) return;
+
+      const [targetW, targetH] = document.getElementById("resSelect").value.split("x").map(Number);
+      const canvas = document.getElementById("captureCanvas");
+      canvas.width = targetW;
+      canvas.height = targetH;
+      const ctx = canvas.getContext("2d");
+
+      const vRatio = video.videoWidth / video.videoHeight;
+      const tRatio = targetW / targetH;
+      let sx = 0, sy = 0, sw = video.videoWidth, sh = video.videoHeight;
+      if (vRatio > tRatio) {
+        sw = video.videoHeight * tRatio;
+        sx = (video.videoWidth - sw) / 2;
+      } else {
+        sh = video.videoWidth / tRatio;
+        sy = (video.videoHeight - sh) / 2;
+      }
+      ctx.drawImage(video, sx, sy, sw, sh, 0, 0, targetW, targetH);
+
+      const pad = Math.round(targetW * 0.025);
+      const fontSize = Math.max(12, Math.round(targetW * 0.021));
+      const lineHeight = Math.round(fontSize * 1.4);
+      const boxHeight = lineHeight * 7 + pad * 2;
+
+      ctx.fillStyle = "rgba(15, 23, 42, 0.78)";
+      ctx.fillRect(0, targetH - boxHeight, targetW, boxHeight);
+
+      ctx.fillStyle = "#ffffff";
+      ctx.font = `bold ${fontSize}px sans-serif`;
+
+      const surveyor = document.getElementById("inSurveyor").value || "-";
+      const patok = document.getElementById("inPatok").value || "-";
+      const objek = document.getElementById("inObjek").value || "-";
+      const tgl = new Date().toLocaleString("id-ID");
+      const geo = currentLat !== null ? `${currentLat.toFixed(6)}, ${currentLon.toFixed(6)} (±${currentAcc.toFixed(1)}m)` : "-";
+
+      const lines = [
+        `GeoCam Survei Pro | Surveyor: ${surveyor}`,
+        `Titik/Patok: ${patok} | Objek: ${objek}`,
+        `Tanggal: ${tgl}`,
+        `Geografis: ${geo}`,
+        `UTM: ${currentUtmStr}`,
+        `Lokasi: ${currentAlamatStr.slice(0, 68)}`
+      ];
+
+      lines.forEach((txt, idx) => {
+        ctx.fillText(txt, pad, targetH - boxHeight + pad + lineHeight * (idx + 0.8));
+      });
+
+      let dataUrl = canvas.toDataURL("image/jpeg", 0.92);
+
+      if (currentLat !== null && currentLon !== null && typeof piexif !== "undefined") {
+        try {
+          const gpsIfd = {};
+          gpsIfd[piexif.GPSIFD.GPSLatitudeRef] = currentLat < 0 ? "S" : "N";
+          gpsIfd[piexif.GPSIFD.GPSLatitude] = degToDmsRational(currentLat);
+          gpsIfd[piexif.GPSIFD.GPSLongitudeRef] = currentLon < 0 ? "W" : "E";
+          gpsIfd[piexif.GPSIFD.GPSLongitude] = degToDmsRational(currentLon);
+          const exifBytes = piexif.dump({ GPS: gpsIfd });
+          dataUrl = piexif.insert(exifBytes, dataUrl);
+        } catch (e) {}
+      }
+
+      const safePatok = patok.replace(/[^a-zA-Z0-9_-]/g, "_") || "Titik";
+      const fileName = `GeoCam_${safePatok}_${Date.now()}.jpg`;
+
+      const link = document.createElement("a");
+      link.href = dataUrl;
+      link.download = fileName;
+      link.click();
+
+      capturedItems.push({
+        No: capturedItems.length + 1,
+        Nama_File: fileName,
+        Tanggal: tgl,
+        Surveyor: surveyor,
+        Titik_Patok: patok,
+        Objek_Tutupan: objek,
+        Latitude: currentLat || "",
+        Longitude: currentLon || "",
+        UTM: currentUtmStr,
+        Akurasi_m: currentAcc ? currentAcc.toFixed(1) : "",
+        Alamat: currentAlamatStr,
+        dataUrl: dataUrl
+      });
+
+      document.getElementById("photoCountBadge").innerText = `${capturedItems.length} Foto`;
+      document.getElementById("btnDownloadZip").innerText = `📦 ZIP + Excel (${capturedItems.length})`;
+
+      const toast = document.getElementById("toastNotif");
+      toast.style.display = "block";
+      setTimeout(() => { toast.style.display = "none"; }, 2200);
+    }
+
+    async function unduhZipExcel() {
+      if (capturedItems.length === 0) {
+        alert("Belum ada foto yang diambil.");
+        return;
+      }
+      const zip = new JSZip();
+      const folderFoto = zip.folder("Foto_Survei");
+
+      const rowsExcel = capturedItems.map(item => {
+        const base64Data = item.dataUrl.split(",")[1];
+        folderFoto.file(item.Nama_File, base64Data, { base64: true });
+        const { dataUrl, ...cleanRow } = item;
+        return cleanRow;
+      });
+
+      const ws = XLSX.utils.json_to_sheet(rowsExcel);
+      const wb = XLSX.utils.book_new();
+      XLSX.utils.book_append_sheet(wb, ws, "Data_Survei");
+      const excelBuffer = XLSX.write(wb, { bookType: "xlsx", type: "array" });
+      zip.file("Log_Koordinat_GeoCam.xlsx", excelBuffer);
+
+      const content = await zip.generateAsync({ type: "blob" });
+      const a = document.createElement("a");
+      a.href = URL.createObjectURL(content);
+      a.download = `Hasil_GeoCam_Survei_${new Date().toISOString().slice(0,10)}.zip`;
+      a.click();
+    }
+
+    let deferredPrompt;
+    window.addEventListener("beforeinstallprompt", (e) => {
+      e.preventDefault();
+      deferredPrompt = e;
+      document.getElementById("btnInstallApp").style.display = "inline-block";
+    });
+    function instalPWA() {
+      if (deferredPrompt) {
+        deferredPrompt.prompt();
+        deferredPrompt = null;
+      }
+    }
+    if ("serviceWorker" in navigator) {
+      navigator.serviceWorker.register("sw.js").catch(() => {});
+    }
+  </script>
+</body>
+</html>
